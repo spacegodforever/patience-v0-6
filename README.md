@@ -259,7 +259,7 @@ Risk scoring is driven by a policy file that is loaded at startup. To use a diff
 | `communication` | The communication verbs, plus the broad words and audience nouns that make a message mass communication. |
 | `categories` | `money`, `public_publishing`, `deploy`, `deletion`, `account_permissions`, `security`, `pii_sensitive`, `legal`, `injection`. Each category has a `consequence`, an `irreversible` setting, `keywords` (stem-matched) and `patterns` (regex, for example `$1.8k`). |
 | `industries` | Extra keywords for healthcare, finance, retail, hr, studio and legal. A section activates when its detect words appear in the text, or when the API caller sends `metadata.industry`. |
-| `tools`, `read_only_tool_prefixes` | Scoring for structured calls (see below). |
+| `tools`, `read_only_tools` | Scoring for structured calls. Read-only names are exact allowlist entries, never prefixes. |
 | `limits` | Rolling budgets for each agent identity (from the API key). |
 | `second_opinion` | An optional LLM check. |
 
@@ -277,7 +277,7 @@ Text is normalized before it is scored:
 POST /v1/check {"tool": "refund", "args": {"amount": 50, "count": 3}}   # identity comes from the bearer key
 ```
 
-`send_email` and `send_message` read the `recipients` list or count. `refund`, `charge` and `transfer` read the amount × count. `delete_records`, `publish`, `deploy`, `grant_access` and `export_data` always need approval. Unknown tools need approval. Tools whose names start with `get_`, `list_`, `search_`, `draft_` and similar are allowed. String args are also scanned for injection, PII, security and legal terms. Free-text `action` remains supported as a fallback, and sending both scores the union of the two.
+`send_email` and `send_message` read the `recipients` list or count. `refund`, `charge` and `transfer` read the amount × count. `delete_records`, `publish`, `deploy`, `grant_access` and `export_data` always need approval. Unknown tools need approval, including unknown tools whose names look read-only. A structured tool is treated as read-only only when its exact name appears in `read_only_tools` in the policy file (the default examples are `list_orders` and `search_docs`). Do not register a tool as read-only until its implementation and side effects have been reviewed. String args are also scanned for injection, PII, security and legal terms. Free-text `action` remains supported as a fallback, and sending both scores the union of the two.
 
 ### Rolling budgets
 
