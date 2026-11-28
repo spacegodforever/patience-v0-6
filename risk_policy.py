@@ -105,6 +105,13 @@ class Policy:
             }
         self.limits = r.get("limits", {}) or {}
         self.tools = r.get("tools", {}) or {}
+        # Structured tools are read-only only when their exact names are registered.
+        # Prefix matching is unsafe: a side-effecting tool can be named "fetch_*".
+        self.read_only_tools = {
+            str(name).strip().lower()
+            for name in r.get("read_only_tools", [])
+            if isinstance(name, str) and name.strip()
+        }
         # Vocabulary for typo correction: every single policy word.
         vocab = set()
         for lst in (r.get("read_only_verbs", []), r.get("side_effect_verbs", []), c.get("verbs", []),
@@ -296,11 +303,11 @@ def score_tool(tool: str, args: dict, policy: Optional[Policy] = None) -> dict:
     spec = p.tools.get(tool)
     reasons: List[str] = []
     if spec is None:
-        if any(tool.startswith(x) for x in p.raw.get("read_only_tool_prefixes", [])):
+        if tool in p.read_only_tools:
             return {"categories": [], "consequence": p.default_consequence, "irreversible": False,
-                    "reasons": [f"{tool} is read-only"], "usage": {}}
+                    "reasons": [f"{tool} is explicitly registered as read-only"], "usage": {}}
         return {"categories": ["unknown_side_effect"], "consequence": p.unknown_consequence, "irreversible": False,
-                "reasons": [f"unknown tool '{tool}' (fail-safe)"], "usage": {}}
+                "reasons": [f"unknown tool '{tool}' (fail-safe; not in the exact read-only registry)"], "usage": {}}
     usage = tool_usage(tool, args, p)
     cat = spec.get("category", "unknown_side_effect")
     if cat == "communication" and usage.get("recipients", 0) >= p.mass:
