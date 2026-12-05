@@ -1,5 +1,21 @@
 # PATIENCE v0.6 — ask before acting
 
+## v0.7 security hardening
+
+The gateway now revalidates the request's current authorization state, caller ownership,
+and canonical tool/argument hash inside the same file-lock critical section that claims
+execution. A denial or other state change between the initial check and execution claim
+therefore prevents the executor from running. Human approve/deny decisions are also
+serialized under the state lock so concurrent decisions cannot both win.
+
+Regression coverage: `test_denial_between_preflight_and_claim_blocks_execution`.
+Run `python -m pytest -q tests/test_gateway.py` before enabling any live executor.
+
+This closes a local time-of-check/time-of-use race; it is not a substitute for a
+multi-process deployment review, durable database transactions, independent security
+testing, or external audit-log anchoring. Keep live execution disabled during validation.
+
+
 PATIENCE is a gate between AI agents and risky actions. Agents ask `/v1/check` (or use the MCP tools). Safe actions pass. Risky ones wait for a named human, who gets an alert with a plain-English preview and one-tap approve/deny links. Every decision goes into a tamper-evident audit log.
 
 ## 5-minute quickstart
