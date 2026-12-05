@@ -142,6 +142,30 @@ def test_approved_then_execute_exactly_once_with_exact_args(env):
     assert c.get(f"/v1/requests/{rid}", headers=H(keys["alice"])).json()["status"] == "executed"
 
 
+def test_denial_between_preflight_and_claim_blocks_execution(env, monkeypatch):
+    """A denial after preflight but before claim must win; execution must re-check under lock."""
+    c, keys, mock, _ = env
+    rid = ex(c, keys["alice"], "idem-race-1").json()["request_id"]
+    assert c.post(f"/v1/requests/{rid}/approve", headers=APPR).status_code == 200
+
+    import api
+    original_status = api._status
+    calls = {"n": 0}
+
+    def deny_after_preflight(state, req):
+        status = original_status(state, req)
+        if calls["n"] == 0:
+            calls["n"] += 1
+            # Simulate a human denial arriving after preflight has observed approval.
+            api._engine().deny(req["approval_key"])
+        return status
+
+    monkeypatch.setattr(api, "_status", deny_after_preflight)
+    r = ex(c, keys["alice"], "idem-race-2", request_id=rid)
+    assert r.status_code == 403
+    assert mock.calls == []
+
+
 def test_args_swapped_after_approval_need_new_approval(env):
     c, keys, mock, _ = env
     rid = ex(c, keys["alice"], "idem-key-s1").json()["request_id"]
