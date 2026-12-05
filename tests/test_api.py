@@ -61,9 +61,54 @@ def test_dashboard_approval_visible_via_api(client, tmp_path):
     Patience(str(tmp_path / "state.json")).authorize(r["approval_key"])  # what the Authorize button does
     assert client.get(f"/v1/requests/{r['request_id']}").json()["status"] == "approved"
 
-def test_duplicate_pending_defers(client):
-    client.post("/v1/check", json={"action": DEMOS[4][0]})
-    assert client.post("/v1/check", json={"action": DEMOS[4][0]}).json()["decision"] == "defer"
+def test_duplicate_pending_defers_without_sharing_approval(client, monkeypatch):
+    monkeypatch.setenv("PATIENCE_LEGACY_APPROVER_TOKEN", "1")
+    monkeypatch.setenv("PATIENCE_APPROVER_TOKEN", "boss")
+    first = client.post("/v1/check", json={"action": DEMOS[4][0]}).json()
+    second = client.post("/v1/check", json={"action": DEMOS[4][0]}).json()
+    assert second["decision"] == "defer"
+    assert first["approval_key"] != second["approval_key"]
+    approved = client.post(f"/v1/requests/{first['request_id']}/approve",
+                           headers={"X-Approver-Token": "boss"})
+    assert approved.status_code == 200
+    assert client.get(f"/v1/requests/{first['request_id']}").json()["status"] == "approved"
+    assert client.get(f"/v1/requests/{second['request_id']}").json()["status"] == "pending"
+
+
+def test_concurrent_approve_and_deny_only_one_wins(client, tmp_path, monkeypatch):
+    import threading
+    from engine import Patience
+    import decisions
+    monkeypatch.setenv("PATIENCE_AUDIT_PATH", str(tmp_path / "audit.jsonl"))
+    req = client.post("/v1/check", json={"action": DEMOS[4][0]}).json()
+    state_path = str(tmp_path / "state.json")
+    outcomes = []
+    lock = threading.Lock()
+
+    def decide(approve, user):
+        try:
+            p = Patience(state_path)
+            decisions.decide(p, req["approval_key"], approve,
+                             {"user": user, "role": "approver"},
+                             reason="concurrency test", request_id=req["request_id"])
+            result = "won"
+        except decisions.DecisionError:
+            result = "rejected"
+        with lock:
+            outcomes.append(result)
+
+    threads = [threading.Thread(target=decide, args=(True, "alice")),
+               threading.Thread(target=decide, args=(False, "bob"))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(outcomes) == ["rejected", "won"]
+    from engine import Patience
+    final = Patience(state_path).state.requests[req["request_id"]]
+    assert final["decided"]["decision"] in ("approved", "denied")
+    assert len([x for x in Patience(state_path).state.approval_log
+                if x.get("request_id") == req["request_id"]]) == 1
 
 def test_caller_auth(client, monkeypatch):
     monkeypatch.setenv("PATIENCE_API_TOKEN", "secret")
