@@ -347,16 +347,21 @@ class DecideIn(BaseModel):
 def decide_request(rid: str, approve: bool, who: dict, reason: str = "", via: str = "api",
                    expect_hash: Optional[str] = None) -> dict:
     p = _engine()
-    req = _get(p, rid)
-    if not req["requires_authorization"]:
-        raise HTTPException(409, "This request was allowed and needs no approval.")
-    if _status(p.state, req) != "pending":
-        raise HTTPException(409, "Request already decided.")
-    if expect_hash is not None and not hmac.compare_digest(expect_hash, request_hash(req)):
-        raise HTTPException(409, "Request changed since the link was issued.")
-    decisions.decide(p, req["approval_key"], approve, who, reason, via, request_id=rid)
-    p.refresh()
-    return {"request_id": rid, "status": _status(p.state, p.state.requests[rid]), "approver": who["user"]}
+    # Serialize the pending-state check and the decision write. Without this critical
+    # section, simultaneous approve/deny requests can both observe "pending" and race.
+    with p.memory_store.locked():
+        p.refresh()
+        req = _get(p, rid)
+        if not req["requires_authorization"]:
+            raise HTTPException(409, "This request was allowed and needs no approval.")
+        if _status(p.state, req) != "pending":
+            raise HTTPException(409, "Request already decided.")
+        if expect_hash is not None and not hmac.compare_digest(expect_hash, request_hash(req)):
+            raise HTTPException(409, "Request changed since the link was issued.")
+        # decisions.decide uses the same re-entrant state lock while updating approval state.
+        decisions.decide(p, req["approval_key"], approve, who, reason, via, request_id=rid)
+        p.refresh()
+        return {"request_id": rid, "status": _status(p.state, p.state.requests[rid]), "approver": who["user"]}
 
 
 # Approvals are a human action: only an approver account (or the explicit legacy token), never an agent key.
@@ -430,10 +435,24 @@ def execute(body: ExecuteIn, caller: dict = Depends(require_caller)):
                 "approval_key": req["approval_key"], "reason": req["reason"], "flags": req["flags"]})
     rid = req["request_id"]
     # claim (exactly once): mark executing under the lock before running anything
+    # Re-check authorization and claim execution in the SAME critical section.
+    # The earlier preflight check is advisory only: a human may deny the request
+    # between preflight and claim. This second check closes that TOCTOU window.
     with p.memory_store.locked():
         p.refresh()
-        req = p.state.requests[rid]
-        if body.idempotency_key in p.state.executions or (req.get("execution") or {}).get("status"):
+        req = _get(p, rid, caller)
+        if not req.get("tool") or req.get("args_hash") != h:
+            raise HTTPException(409, "The request no longer matches the approved tool and arguments.")
+        current_status = _status(p.state, req)
+        execution_status = (req.get("execution") or {}).get("status")
+        if current_status == "denied":
+            raise HTTPException(403, "Request was denied.")
+        if current_status not in ("allowed", "approved"):
+            return JSONResponse(status_code=202, content={
+                "status": "pending_approval", "request_id": rid, "approval_key": req["approval_key"]})
+        if current_status == "executed" or execution_status in ("executing", "failed", "needs_review"):
+            raise HTTPException(409, "This approval was already used (executed once). Submit a new request.")
+        if body.idempotency_key in p.state.executions:
             raise HTTPException(409, "Concurrent execution detected; not running twice.")
         approved_args = copy.deepcopy(req["args"])  # run exactly what was approved
         rec = {"status": "executing", "request_id": rid, "identity": caller["id"], "args_hash": h,
