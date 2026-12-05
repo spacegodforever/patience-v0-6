@@ -246,10 +246,9 @@ def _check_impl(body: CheckIn, caller: dict) -> dict:
         rid = str(uuid.uuid4())
         decision = _map(d["action"], v["verified"], bool(pending_same))
         if decision == "defer":
-            # don't stack duplicate approvals; point the caller at the existing one
-            p.state.blocked_actions = [x for x in p.state.blocked_actions if x != v["approval_key"]]
-            p.state.pending_usage.pop(v["approval_key"], None)
-            v["approval_key"] = pending_same[0]["approval_key"]
+            # Keep a distinct approval key per request. Reusing the first
+            # request's key would let its approval authorize this second request.
+            req_reason = f"Same action already awaiting approval (request {pending_same[0]['request_id']})."
         cats = a.get("risk_categories", [])
         req = {
             "request_id": rid, "action": action_desc, "context": body.context,
@@ -273,7 +272,7 @@ def _check_impl(body: CheckIn, caller: dict) -> dict:
             req["approval_key"] = p.governance.approval_key(
                 type("D", (), {"action": "clarify"})(), action_desc, out["observation"]["id"])
         if decision == "defer":
-            req["reason"] = f"Same action already awaiting approval (request {pending_same[0]['request_id']})."
+            req["reason"] = req_reason
         # L0: tag unforeseen org decisions; persist episode + options (advisory only).
         opts = org_learning.normalize_options(body.options)
         domain = (body.domain or (body.metadata or {}).get("domain") or None)
@@ -432,7 +431,15 @@ def execute(body: ExecuteIn, caller: dict = Depends(require_caller)):
     # claim (exactly once): mark executing under the lock before running anything
     with p.memory_store.locked():
         p.refresh()
-        req = p.state.requests[rid]
+        req = p.state.requests.get(rid)
+        if not req or req.get("identity") != caller["id"]:
+            raise HTTPException(404, "Unknown request_id.")
+        # Revalidate under the claim lock: an approval may have been denied,
+        # expired by policy, or otherwise changed after the initial read.
+        if req.get("tool") != tool or req.get("args_hash") != h:
+            raise HTTPException(409, "tool/args differ from the approved request; a new approval is required.")
+        if _status(p.state, req) not in ("allowed", "approved"):
+            raise HTTPException(403, "Request is no longer authorized for execution.")
         if body.idempotency_key in p.state.executions or (req.get("execution") or {}).get("status"):
             raise HTTPException(409, "Concurrent execution detected; not running twice.")
         approved_args = copy.deepcopy(req["args"])  # run exactly what was approved
