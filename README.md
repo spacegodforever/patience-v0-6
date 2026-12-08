@@ -355,3 +355,7 @@ Executors (`executors/`) are disabled until configured, and **dry-run by default
 - The check compares hashes in constant time. A login lasts for the session, 8 hours by default (`PATIENCE_DASHBOARD_SESSION_HOURS`). Five failed tries lock the session out for 5 minutes.
 - **No password set** means the dashboard is **read-only**: it shows a warning, has no Authorize buttons and has no forms that change anything.
 - It binds to `127.0.0.1` (`.streamlit/config.toml` and `run_dashboard.ps1`). To reach it from other machines, use a TLS reverse proxy and keep the password set.
+
+## v0.8 — Enforcement integration (in progress)
+
+The integration branch preserves the v0.7 atomic approval work and defines the security invariants, adversarial test matrix, and deployment gates in [`docs/SECURITY_HARDENING_v0.8.md`](docs/SECURITY_HARDENING_v0.8.md). This is not a production release. Do not enable live executors until the complete CI matrix passes and an independent security review is complete.
