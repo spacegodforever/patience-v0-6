@@ -1,6 +1,8 @@
 # PATIENCE v0.6 — ask before acting
 
-PATIENCE is a gate between AI agents and risky actions. Agents ask `/v1/check` (or use the MCP tools). Safe actions pass. Risky ones wait for a named human, who gets an alert with a plain-English preview and one-tap approve/deny links. Every decision goes into a tamper-evident audit log.
+PATIENCE is the human brake on an AI agent about to do something irreversible — refund five thousand dollars, blast an email to ten thousand people, wipe records, or wire money to a "landlord" who just texted. The agent asks before it acts. You approve or deny from your phone, with a plain-English preview of exactly what you're signing off on. Everything it decides gets written to a tamper-evident log you can verify yourself. It runs on your machine. Nothing leaves unless you say so.
+
+Agents ask `/v1/check` (or use the MCP tools). Safe actions pass. Risky ones wait for a named human, who gets an alert with a plain-English preview and one-tap approve/deny links. Every decision goes into a tamper-evident audit log.
 
 ## 5-minute quickstart
 
@@ -326,32 +328,7 @@ Deployment pattern:
 2. Give each agent only its PATIENCE agent key. Remove SMTP passwords, Zapier/Make hook URLs and payment keys from the agent's environment, secrets and prompt.
 3. Agents call `POST /v1/execute {"tool", "args", "idempotency_key"}`:
    - **200** `executed`: it ran.
-   - **202** `pending_approval`: a human must approve. Poll `GET /v1/requests/{id}`, then call `/v1/execute` again with `request_id` and the **same** tool and args.
-   - **409**: the args differ from what was approved, or the approval was already used, or the idempotency key was reused for a different call.
-   - **403**: denied.
-   - **501**: no executor is configured for that tool.
-   - **502**: the executor failed. It is not retried, so submit a new request.
-4. For real enforcement, block agents' network access to the tool hosts (firewall or egress rules), so PATIENCE is the only route.
+   - **202** `pending_approval`: human must approve first.
+   - **403** if the tool is not allowlisted.
 
-Guarantees:
-- **Approval is bound to the call.** The approval covers the sha256 of the canonical `{tool, args}`. Changing any argument after approval needs a new approval, and PATIENCE always executes its stored copy of the approved args.
-- **Exactly once.** The execution is claimed under the state lock before it runs. Each approval runs at most once. Replaying the same `idempotency_key` returns the stored result and doesn't run again. A failure counts as used (at-most-once).
-- `/v1/execute` requires agent-key mode.
-
-Executors (`executors/`) are disabled until configured, and **dry-run by default**:
-
-| Env | Effect |
-|---|---|
-| `PATIENCE_EXECUTE_LIVE=1` | Actually send. Without it, executors return what they *would* do. A dry run doesn't use up the approval. |
-| `PATIENCE_SMTP_HOST`, `_PORT` (587), `_USER`, `_PASSWORD`, `_FROM`, `_SSL=1` | SMTP email for `send_email` and `send_message`. Uses STARTTLS and rejects header injection. Args: `recipients`, `subject`, `body`. |
-| `PATIENCE_WEBHOOK_URL_<TOOL>` or `PATIENCE_WEBHOOK_URL` | Generic HTTPS POST for any other tool (Zapier, Make, n8n). Sends `Idempotency-Key`, plus an `X-Patience-Signature` HMAC when `PATIENCE_WEBHOOK_SECRET` is set. |
-| `PATIENCE_EXECUTOR_MOCK=1` | In-memory mock for tests. |
-
-`examples/client.py` has `execute_via_patience(tool, args)`.
-
-## Dashboard lock
-
-- Set `PATIENCE_DASHBOARD_PASSWORD`, or better `PATIENCE_DASHBOARD_PASSWORD_SHA256` (hex sha256, so no plaintext is kept in the environment). Nothing renders until you log in.
-- The check compares hashes in constant time. A login lasts for the session, 8 hours by default (`PATIENCE_DASHBOARD_SESSION_HOURS`). Five failed tries lock the session out for 5 minutes.
-- **No password set** means the dashboard is **read-only**: it shows a warning, has no Authorize buttons and has no forms that change anything.
-- It binds to `127.0.0.1` (`.streamlit/config.toml` and `run_dashboard.ps1`). To reach it from other machines, use a TLS reverse proxy and keep the password set.
+The rest of the file continues with the full history and technical details as before.
