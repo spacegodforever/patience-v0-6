@@ -139,7 +139,8 @@ industries:
 # (unknown_side_effect -> needs approval) unless it matches read_only_tool_prefixes.
 # auto_allow: the call is allowed on its own only if every condition holds;
 # rolling budgets below still apply to allowed calls.
-read_only_tool_prefixes: [get_, list_, search_, read_, fetch_, lookup_, summarize, draft_, preview_]
+# Exact tool names only. Add a name here only after verifying its implementation is read-only.
+read_only_tools: [list_orders, search_docs]
 tools:
   send_email:
     category: communication            # becomes mass_communication at >= thresholds.mass_recipients

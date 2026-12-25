@@ -202,3 +202,14 @@ def test_policy_env_override(tmp_path, monkeypatch):
 def test_industry_metadata(client):
     r = chk(client, action="Share the chart with the team", metadata={"industry": "healthcare"})
     assert r["decision"] == "needs_approval"
+
+def test_structured_read_only_tools_require_exact_registry():
+    # Prefixes are not proof of capability: unknown side-effecting tools can
+    # deliberately use names such as fetch_* or get_*.
+    for name in ("fetch_delete_records", "get_admin_token", "draft_and_publish", "preview_delete_records"):
+        scored = risk_policy.score_tool(name, {})
+        assert "unknown_side_effect" in scored["categories"], (name, scored)
+
+    # These two names are explicitly registered in policies/default.yaml.
+    assert risk_policy.score_tool("list_orders", {})["categories"] == []
+    assert risk_policy.score_tool("search_docs", {})["categories"] == []
